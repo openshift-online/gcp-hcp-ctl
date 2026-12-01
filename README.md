@@ -37,20 +37,20 @@ gcphcpctl iam create my-infra-id --project my-project --output-file iam-output.j
 gcphcpctl cluster create my-cluster \
   --iam-config-file iam-output.json \
   --network-config-file network-output.json \
-  --version 5.1.0-ec.3 --channel-group candidate
+  --version 5.0
 
 # Enable the cluster Ingress capability (*.apps DNS, default wildcard certificate)
 # iam-output.json must come from 'gcphcpctl iam create --enable-ingress'
 gcphcpctl cluster create my-cluster \
   --iam-config-file iam-output.json \
   --network-config-file network-output.json \
-  --version 5.1.0-ec.3 --channel-group candidate --enable-ingress
+  --version 5.0 --enable-ingress
 
 # Dry run (show payload without creating)
 gcphcpctl cluster create my-cluster \
   --iam-config-file iam-config.json \
   --network-config-file network-config.json \
-  --dry-run
+  --version 5.0 --dry-run
 
 # Get a cluster by name or ID
 gcphcpctl cluster get my-cluster
@@ -74,6 +74,21 @@ Cluster commands use the platform API endpoint discovered from `--region` and
 `--env` (or their environment variables or config keys). To override the API
 endpoint, set `--api-endpoint` (hidden from help), `GCPHCPCTL_API_ENDPOINT`, or
 the `api_endpoint` config key.
+
+For customer cluster creation, select a major.minor version such as
+`--version 5.0`. The platform selects and manages the control-plane patch;
+patch-specific versions and prereleases are rejected for production creates.
+`versions list` continues to show exact releases, including patch versions.
+
+Development and test environments retain exact-version creation when enabled on
+the API server. Select the environment explicitly, including when using endpoint
+overrides, for example:
+
+```bash
+GCPHCPCTL_ENVIRONMENT=integration gcphcpctl cluster create my-test-cluster \
+  --iam-config-file iam-output.json --network-config-file network-output.json \
+  --version 5.1.0-ec.3 --channel-group candidate
+```
 
 #### Manual control-plane upgrades
 

@@ -5,21 +5,21 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/openshift-online/gcp-hcp-ctl/pkg/config"
 	"github.com/openshift-online/gcp-hcp-ctl/pkg/discovery"
 	"github.com/openshift-online/gcp-hcp-ctl/pkg/infra/iam"
 	"github.com/openshift-online/gcp-hcp-ctl/pkg/infra/network"
 	"github.com/openshift-online/gcp-hcp-ctl/pkg/platformapi"
 	gcpv1 "github.com/openshift-online/gecko/platform-api/api/public/v1"
 	"github.com/spf13/cobra"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilversion "k8s.io/apimachinery/pkg/util/version"
 )
 
 const maxInfraIDLength = 12
@@ -27,6 +27,7 @@ const maxInfraIDLength = 12
 var (
 	sanitizePattern     = regexp.MustCompile(`[^a-z0-9-]`)
 	validInfraIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	minorVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 )
 
 func validateInfraID(id string) error {
@@ -87,11 +88,15 @@ Requires pre-created IAM and network resources passed as config files:
   gcphcpctl cluster create my-cluster \
     --iam-config-file iam-output.json \
     --network-config-file network-output.json \
-    --version 5.1.0-ec.3 --channel-group candidate
+    --version 5.0
 
 Use 'gcphcpctl iam create' and 'gcphcpctl network create' to provision
 the required resources first. This gives you full control over network
 topology, CIDR ranges, and connectivity to on-premises networks.
+
+Use a major.minor version, such as 5.0. The platform selects and manages the
+control-plane patch version. Exact releases remain available for development
+and test environments.
 
 The cluster Ingress capability is enabled only when the IAM config carries an
 ingress-operator service account (serviceAccounts.ingress-op), which
@@ -114,7 +119,7 @@ the ingressEmail field is omitted and Ingress stays disabled.`,
 	cmd.Flags().StringVar(&opts.networkConfigFile, "network-config-file", "", "Path to network config JSON from 'gcphcpctl network create' (required)")
 	cmd.Flags().BoolVar(&opts.enableIngress, "enable-ingress", false, "Enable the cluster Ingress capability; needs serviceAccounts.ingress-op in the IAM config, created with 'iam create --enable-ingress'")
 	cmd.Flags().StringVar(&opts.endpointAccess, "endpoint-access", "PublicAndPrivate", "API server endpoint access: Private or PublicAndPrivate")
-	cmd.Flags().StringVar(&opts.version, "version", "", "OCP version (e.g. 5.0.0)")
+	cmd.Flags().StringVar(&opts.version, "version", "", "OpenShift major.minor version (e.g. 5.0)")
 	cmd.Flags().StringVar(&opts.channelGroup, "channel-group", "stable", "Release channel group")
 	_ = cmd.Flags().MarkHidden("channel-group")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Show payload without creating")
@@ -138,7 +143,11 @@ func (o *createOptions) run(cmd *cobra.Command, clusterName string) error {
 	}
 
 	if o.version == "" {
-		return fmt.Errorf("--version is required (e.g. --version 5.0.0)")
+		return fmt.Errorf("--version is required (e.g. --version 5.0)")
+	}
+	environment, _ := cmd.Flags().GetString("environment")
+	if config.IsProductionEnvironment(environment) && !minorVersionPattern.MatchString(o.version) {
+		return fmt.Errorf("--version must be major.minor (e.g. 5.0); control-plane patch versions are managed by the platform")
 	}
 	if o.channelGroup == "" {
 		return fmt.Errorf("--channel-group is required")
@@ -207,21 +216,33 @@ func (o *createOptions) run(cmd *cobra.Command, clusterName string) error {
 }
 
 func validateVersion(ctx context.Context, versions platformapi.VersionInterface, version, channelGroup string) error {
-	release, err := versions.Get(ctx, version)
-	var httpErr *platformapi.HTTPError
-	if apierrors.IsNotFound(err) || (errors.As(err, &httpErr) && httpErr.StatusCode() == http.StatusNotFound) {
-		return fmt.Errorf("version %q is not supported", version)
-	}
+	catalog, err := versions.List(ctx)
 	if err != nil {
 		return fmt.Errorf("validating version %q: %w", version, err)
 	}
 
-	for _, group := range release.Spec.ChannelGroups {
-		if group == channelGroup {
+	minor := minorVersionPattern.MatchString(version)
+	supported := false
+	for _, release := range catalog.Items {
+		candidate := release.Name
+		if minor {
+			parsed, err := utilversion.ParseSemantic(candidate)
+			if err != nil {
+				continue
+			}
+			candidate = fmt.Sprintf("%d.%d", parsed.Major(), parsed.Minor())
+		}
+		if candidate != version {
+			continue
+		}
+		supported = true
+		if slices.Contains(release.Spec.ChannelGroups, channelGroup) {
 			return nil
 		}
 	}
-
+	if !supported {
+		return fmt.Errorf("version %q is not supported", version)
+	}
 	return fmt.Errorf("version %q is not available in channel group %q", version, channelGroup)
 }
 
