@@ -46,6 +46,10 @@ func TestAccessCommandDiscovery(t *testing.T) {
 }
 
 func TestAccessResolvedConfiguration(t *testing.T) {
+	// This test resolves its fixture file, independently of the developer's CLI settings.
+	for _, name := range []string{"GCPHCPCTL_PROJECT", "GCPHCPCTL_REGION", "GCPHCPCTL_ENVIRONMENT", "GCPHCPCTL_API_ENDPOINT", "GCPHCPCTL_OIDC_ENDPOINT", "GCPHCPCTL_VERBOSITY"} {
+		t.Setenv(name, "")
+	}
 	for _, format := range []string{"json", "yaml"} {
 		for _, override := range []bool{false, true} {
 			t.Run(fmt.Sprint(format, override), func(t *testing.T) {
