@@ -471,8 +471,12 @@ error.
 
 ### Network Infrastructure for Hosted Clusters (`network`)
 
-Create and destroy GCP network infrastructure including VPC networks, subnets,
-Cloud Routers, and Cloud NAT.
+Create and destroy GCP network infrastructure including VPC networks and
+subnets.
+
+`network create` does not create a Cloud Router or Cloud NAT: workers have no
+public internet egress. Google APIs and image pulls are reached through Private
+Google Access on the private subnet.
 
 ```bash
 # Create network infrastructure for a cluster
