@@ -1,0 +1,8 @@
+# PwnedAlert uses this top-level allowlist from the default branch for history scans.
+# The reported line in e4bd413 is a local test-server pagination lookup, not a credential.
+[allowlist]
+description = "False positive: readiness-test pagination lookup"
+regexes = [
+  # Match only the complete expression; do not exclude other pageToken values or test files.
+  '''^[ \t]*response, ok := responses\[r\.URL\.Path\+"\?pageToken="\+r\.URL\.Query\(\)\.Get\("pageToken"\)\][ \t]*$''',
+]
