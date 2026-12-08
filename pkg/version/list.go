@@ -100,10 +100,13 @@ func prepareVersionListForOutput(versions *gcpv1.VersionList) *gcpv1.VersionList
 
 func formatChannelGroups(groups []string, version string, defaults map[string]string) string {
 	formatted := make([]string, len(groups))
+	release, parseErr := utilversion.ParseSemantic(version)
 	for i, group := range groups {
 		formatted[i] = group
 		if defaults[group] == version {
 			formatted[i] += " (default)"
+		} else if parseErr == nil && defaults[group] == fmt.Sprintf("%d.%d", release.Major(), release.Minor()) {
+			formatted[i] += " (default stream)"
 		}
 	}
 	return strings.Join(formatted, ", ")

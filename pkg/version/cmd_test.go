@@ -486,3 +486,90 @@ func TestVersionGetCommandContract(t *testing.T) {
 		}
 	})
 }
+
+func TestVersionListDefaultLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		defaultVersion string
+		wantLabels     map[string]string
+	}{
+		{
+			name: "major.minor default", defaultVersion: "5.0",
+			wantLabels: map[string]string{
+				"5.0.0-ec.6":  "stable (default stream)",
+				"5.0.2":       "stable (default stream)",
+				"5.1.0":       "stable",
+				"5.0.invalid": "stable",
+			},
+		},
+		{
+			name: "exact default", defaultVersion: "5.0.2",
+			wantLabels: map[string]string{
+				"5.0.0-ec.6":  "stable",
+				"5.0.2":       "stable (default)",
+				"5.1.0":       "stable",
+				"5.0.invalid": "stable",
+			},
+		},
+		{
+			name: "exact prerelease default", defaultVersion: "5.0.0-ec.6",
+			wantLabels: map[string]string{
+				"5.0.0-ec.6":  "stable (default)",
+				"5.0.2":       "stable",
+				"5.1.0":       "stable",
+				"5.0.invalid": "stable",
+			},
+		},
+		{name: "different major", defaultVersion: "6.0"},
+		{name: "noncanonical line", defaultVersion: "05.0"},
+		{name: "malformed default", defaultVersion: "5.0.invalid-default"},
+		{name: "empty default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := versionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/apis/gcp.managed.openshift.io/v1/versions":
+					writeVersionFixture(t, w, []byte(`{
+  "apiVersion":"gcp.managed.openshift.io/v1","kind":"VersionList","items":[
+    {"metadata":{"name":"5.0.2"},"spec":{"channelGroups":["stable"]}},
+    {"metadata":{"name":"5.0.0-ec.6"},"spec":{"channelGroups":["stable"]}},
+    {"metadata":{"name":"5.1.0"},"spec":{"channelGroups":["stable"]}},
+    {"metadata":{"name":"5.0.invalid"},"spec":{"channelGroups":["stable"]}}
+  ]
+}`))
+				case "/apis/gcp.managed.openshift.io/v1/channels":
+					writeVersionFixture(t, w, []byte(fmt.Sprintf(`{
+  "apiVersion":"gcp.managed.openshift.io/v1","kind":"ChannelList","items":[
+    {"metadata":{"name":"stable"},"spec":{"installDefaultVersion":%q}}
+  ]
+}`, tc.defaultVersion)))
+				default:
+					t.Errorf("unexpected request path: %s", r.URL.Path)
+				}
+			})
+			err, stdout, stderr := executeVersionTestCommand(t, client, "list")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stderr != "" {
+				t.Errorf("stderr = %q", stderr)
+			}
+			rows := strings.Split(strings.TrimSpace(stdout), "\n")[1:]
+			if len(rows) != 4 {
+				t.Fatalf("got %d rows, want 4:\n%s", len(rows), stdout)
+			}
+			for _, row := range rows {
+				fields := strings.Fields(row)
+				name := fields[0]
+				want := tc.wantLabels[name]
+				if want == "" {
+					want = "stable"
+				}
+				if got := strings.Join(fields[1:], " "); got != want {
+					t.Errorf("%s labels = %q, want %q", name, got, want)
+				}
+			}
+		})
+	}
+}
