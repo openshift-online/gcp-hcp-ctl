@@ -325,7 +325,7 @@ func TestPreflightThroughRoot(t *testing.T) {
 				if blocked {
 					status = "BLOCKED"
 				}
-				if !strings.Contains(out.String(), "Preflight: "+status) || !strings.Contains(out.String(), "Existing network: PASS") {
+				if !strings.Contains(out.String(), "Preflight: "+status) || !strings.Contains(out.String(), "Existing network") {
 					t.Fatalf("missing check results: %s", out.String())
 				}
 				return

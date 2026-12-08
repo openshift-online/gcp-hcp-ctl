@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -47,6 +48,7 @@ type preflightCheck struct {
 
 type preflightReport struct {
 	Project           string                    `json:"project"`
+	Readiness         *services.ReadinessReport `json:"readiness,omitempty"`
 	Checks            []preflightCheck          `json:"checks"`
 	CallerPermissions *iam.CallerPermissionCheck `json:"callerPermissions,omitempty"`
 	IAM               *iam.Verification         `json:"iam,omitempty"`
@@ -136,17 +138,26 @@ func (o *preflightOptions) run(cmd *cobra.Command, effective *config.Config) err
 			}
 		}
 	}
-	checkProject := clients.project
-	if checkProject == nil {
+	report := &preflightReport{Project: effective.Project, Ready: true}
+	fmt.Fprintln(cmd.ErrOrStderr(), "Checking project status, billing and required APIs...")
+	if clients.project == nil {
 		serviceClient, err := services.NewClient(ctx, effective.Project)
 		if err != nil {
 			return err
 		}
-		checkProject = func(ctx context.Context) error { return serviceClient.CheckReadiness(ctx) }
+		readiness, err := serviceClient.CheckReadinessReport(ctx)
+		if err != nil {
+			report.add("Project readiness", err)
+		} else {
+			report.Readiness = readiness
+			if !readiness.OK() {
+				report.Ready = false
+			}
+		}
+	} else {
+		err := clients.project(ctx)
+		report.add("Project readiness", err)
 	}
-	report := &preflightReport{Project: effective.Project, Ready: true}
-	fmt.Fprintln(cmd.ErrOrStderr(), "Checking project status, billing and required APIs...")
-	report.add("Project readiness", checkProject(ctx))
 	fmt.Fprintln(cmd.ErrOrStderr(), "Checking caller IAM permissions for resource creation...")
 	callerCloud := clients.iam
 	if callerCloud == nil {
@@ -223,32 +234,7 @@ func (r *preflightReport) write(cmd *cobra.Command) error {
 			return err
 		}
 	} else {
-		for _, check := range r.Checks {
-			status := "PASS"
-			if !check.Passed {
-				status = "FAIL"
-			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: %s %s\n", check.Name, status, check.Detail); err != nil {
-				return err
-			}
-		}
-		if r.IAM != nil {
-			if err := iam.ReportVerification(cmd, r.IAM); err != nil {
-				return err
-			}
-		}
-		if r.Permissions != nil {
-			for _, warning := range r.Permissions.Warnings {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Warning: %s\n", warning); err != nil {
-					return err
-				}
-			}
-		}
-		status := "READY"
-		if !r.Ready {
-			status = "BLOCKED"
-		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Preflight: %s\n", status); err != nil {
+		if err := r.writeText(cmd.OutOrStdout()); err != nil {
 			return err
 		}
 	}
@@ -256,4 +242,126 @@ func (r *preflightReport) write(cmd *cobra.Command) error {
 		return fmt.Errorf("preflight checks failed; nothing was changed")
 	}
 	return nil
+}
+
+func (r *preflightReport) writeText(w io.Writer) error {
+	failures := 0
+
+	if r.Readiness != nil {
+		fmt.Fprintf(w, "Project %s\n", r.Project)
+		writeReadinessCheck(w, &r.Readiness.Project, &failures)
+		writeReadinessCheck(w, &r.Readiness.Billing, &failures)
+
+		fmt.Fprintf(w, "\nRequired Google Cloud APIs\n")
+		for i := range r.Readiness.Services {
+			writeReadinessCheck(w, &r.Readiness.Services[i], &failures)
+		}
+	} else {
+		for _, check := range r.Checks {
+			if check.Name == "Project readiness" {
+				fmt.Fprintf(w, "Project %s\n", r.Project)
+				tag := "OK"
+				if !check.Passed {
+					tag = "FAIL"
+					failures++
+				}
+				detail := check.Detail
+				if detail == "" && check.Passed {
+					detail = "project is ready"
+				}
+				fmt.Fprintf(w, "  %-6s %s\n", tag, detail)
+			}
+		}
+	}
+
+	if r.CallerPermissions != nil {
+		fmt.Fprintf(w, "\nCaller IAM permissions\n")
+		if len(r.CallerPermissions.Categories) > 0 {
+			for _, cat := range r.CallerPermissions.Categories {
+				if cat.Passed {
+					fmt.Fprintf(w, "  %-6s %s (%s)\n", "OK", cat.Name, cat.Role)
+				} else {
+					fmt.Fprintf(w, "  %-6s %s: missing %s\n", "FAIL", cat.Name, strings.Join(cat.Missing, ", "))
+					failures++
+				}
+			}
+			if rem := r.CallerPermissions.Remediation(r.Project); rem != "" {
+				fmt.Fprint(w, rem)
+			}
+		} else if len(r.CallerPermissions.Blocking) > 0 {
+			for _, msg := range r.CallerPermissions.Blocking {
+				fmt.Fprintf(w, "  %-6s %s\n", "FAIL", msg)
+				failures++
+			}
+		}
+	} else {
+		for _, check := range r.Checks {
+			if check.Name == "Caller IAM permissions" && !check.Passed {
+				fmt.Fprintf(w, "\nCaller IAM permissions\n")
+				fmt.Fprintf(w, "  %-6s %s\n", "FAIL", check.Detail)
+				failures++
+			}
+		}
+	}
+
+	for _, check := range r.Checks {
+		switch check.Name {
+		case "Existing IAM":
+			fmt.Fprintf(w, "\nExisting IAM resources\n")
+			tag := "OK"
+			detail := "all IAM resources match the contract"
+			if !check.Passed {
+				tag = "FAIL"
+				detail = check.Detail
+				failures++
+			}
+			fmt.Fprintf(w, "  %-6s %s\n", tag, detail)
+		case "IAM permission support":
+			fmt.Fprintf(w, "\nIAM permission support\n")
+			tag := "OK"
+			detail := "all custom-role permissions are supported"
+			if !check.Passed {
+				tag = "FAIL"
+				detail = check.Detail
+				failures++
+			}
+			fmt.Fprintf(w, "  %-6s %s\n", tag, detail)
+		case "Existing network":
+			fmt.Fprintf(w, "\nExisting network\n")
+			tag := "OK"
+			detail := "VPC and subnet verified"
+			if !check.Passed {
+				tag = "FAIL"
+				detail = check.Detail
+				failures++
+			}
+			fmt.Fprintf(w, "  %-6s %s\n", tag, detail)
+		}
+	}
+
+	if r.Permissions != nil {
+		for _, warning := range r.Permissions.Warnings {
+			fmt.Fprintf(w, "  %-6s %s\n", "WARN", warning)
+		}
+	}
+
+	fmt.Fprintln(w)
+	if !r.Ready {
+		fmt.Fprintf(w, "Preflight: BLOCKED (%d failure(s))\n", failures)
+	} else {
+		fmt.Fprintf(w, "Preflight: READY\n")
+	}
+	return nil
+}
+
+func writeReadinessCheck(w io.Writer, check *services.ReadinessCheck, failures *int) {
+	tag := "OK"
+	if !check.Passed {
+		tag = "FAIL"
+		*failures++
+	}
+	fmt.Fprintf(w, "  %-6s %s\n", tag, check.Detail)
+	if check.Fix != "" {
+		fmt.Fprintf(w, "           %s\n", check.Fix)
+	}
 }

@@ -136,13 +136,21 @@ func wrapAuthError(action string, err error) error {
 			"  Or set GOOGLE_APPLICATION_CREDENTIALS to a service account key file", action)
 	case isPermissionDeniedError(err):
 		return fmt.Errorf("%s: permission denied\n\n"+
-			"  %v\n\n"+
+			"  %s\n\n"+
 			"  Ensure your account can view service usage state in the project\n"+
 			"  (roles/serviceusage.serviceUsageViewer) and that the Service Usage API\n"+
-			"  is enabled: gcloud services enable serviceusage.googleapis.com --project <project>", action, err)
+			"  is enabled: gcloud services enable serviceusage.googleapis.com --project <project>", action, humanMessage(err))
 	default:
 		return fmt.Errorf("%s: %w", action, err)
 	}
+}
+
+func humanMessage(err error) string {
+	var apiErr *googleapi.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Message
+	}
+	return err.Error()
 }
 
 func isPermissionDeniedError(err error) bool {
