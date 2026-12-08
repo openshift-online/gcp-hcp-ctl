@@ -347,9 +347,9 @@ func (r *preflightReport) writeText(w io.Writer) error {
 
 	fmt.Fprintln(w)
 	if !r.Ready {
-		fmt.Fprintf(w, "Preflight: BLOCKED (%d failure(s))\n", failures)
+		fmt.Fprintf(w, "Preflight: FAIL (%d failure(s))\n", failures)
 	} else {
-		fmt.Fprintf(w, "Preflight: READY\n")
+		fmt.Fprintf(w, "Preflight: PASS\n")
 	}
 	return nil
 }
