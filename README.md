@@ -152,10 +152,8 @@ Omit `--version` during nodepool creation to inherit and pin the cluster's
 exact resolved version. Later cluster upgrades do not retarget the nodepool.
 An explicit version overrides inheritance.
 
-`nodepool create --version 5.0` sends the requested release line to the platform,
-which selects and pins an eligible patch in that minor and channel, no newer
-than the control plane. Use `nodepool get` to inspect the selected target.
-Exact patch and prerelease inputs remain supported. The requested channel
+When supplied, `--version` must be a complete release such as `5.0.4` or
+`5.1.0-ec.3`; major.minor-only values are rejected. The requested channel
 must contain the inherited or explicitly selected release.
 A creation dry run preserves the requested version and remains offline.
 `nodepool upgrade` continues to require an exact release.
@@ -165,7 +163,7 @@ A creation dry run preserves the requested version and remains offline.
 osd nodepool create my-nodepool --cluster my-cluster \
   --zone us-central1-a --subnet my-subnet --replicas 2
 osd nodepool create workers --cluster my-cluster \
-  --zone us-central1-a --subnet my-subnet --version 5.0 \
+  --zone us-central1-a --subnet my-subnet --version 5.0.4 \
   --replicas 3 --instance-type n2-standard-8 --disk-size 200
 osd nodepool create workers --cluster my-cluster \
   --zone us-central1-a --subnet my-subnet \

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/openshift-online/gcp-hcp-ctl/pkg/output"
-	"github.com/openshift-online/gcp-hcp-ctl/pkg/platformapi"
 	gcpv1 "github.com/openshift-online/gecko/platform-api/api/public/v1"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,20 +34,19 @@ func newCreateCmd() *cobra.Command {
 		Long: `Create a nodepool in a cluster via the platform API server.
 
 Omit --version to inherit and pin the cluster's exact resolved version.
-Use --version 5.0 to let the platform select and pin an eligible release in
-that minor and channel, no newer than the control plane. Exact releases,
-including patch and prerelease versions, are also accepted. Explicit versions
-are preserved; later cluster upgrades do not change the pinned nodepool target.
+If supplied, --version must be a complete release such as 5.0.4 or
+5.1.0-ec.3. The requested version is preserved; later cluster upgrades do
+not change the pinned nodepool target.
 
 With --dry-run, print the proposed request without connecting to the platform.
-The requested version is preserved; the platform resolves an omitted or
-major.minor version after creation. Text output includes a banner and JSON;
--o json or -o yaml emits only the resource.
+The requested version is preserved; the platform fills an omitted version
+after creation. Text output includes a banner and JSON; -o json or -o yaml
+emits only the resource.
 
   osd nodepool create my-nodepool --cluster my-cluster \
     --zone us-central1-a --subnet my-subnet --replicas 2
   osd nodepool create workers --cluster my-cluster \
-    --zone us-central1-a --subnet my-subnet --version 5.0 \
+    --zone us-central1-a --subnet my-subnet --version 5.0.4 \
     --replicas 3 --instance-type n2-standard-8 --disk-size 200
   osd nodepool create workers --cluster my-cluster \
     --zone us-central1-a --subnet my-subnet \
@@ -72,7 +70,7 @@ major.minor version after creation. Text output includes a banner and JSON;
 	cmd.Flags().StringVar(&opts.diskType, "disk-type", "pd-balanced", "Boot disk type: pd-standard, pd-ssd, pd-balanced")
 	cmd.Flags().StringVar(&opts.zone, "zone", "", "GCP zone")
 	cmd.Flags().StringVar(&opts.subnet, "subnet", "", "GCP subnet name")
-	cmd.Flags().StringVar(&opts.version, "version", "", "OCP major.minor or exact release version (defaults to the cluster version)")
+	cmd.Flags().StringVar(&opts.version, "version", "", "Exact OCP release version, e.g. 5.0.4 (defaults to the cluster version)")
 	cmd.Flags().StringVar(&opts.channelGroup, "channel-group", "stable", "Channel group: stable, fast, candidate, eus")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Preview without creating; honors --output")
 	cmd.Flags().StringVarP(&opts.outputFmt, "output", "o", "text", "Output format: text, json, yaml")
@@ -143,10 +141,10 @@ func (o *createOptions) validate() error {
 		return fmt.Errorf("--channel-group must be one of: stable, fast, candidate, eus")
 	}
 	// Gecko inherits the cluster version when version is omitted.
-	if o.version != "" && !platformapi.IsMinorVersion(o.version) {
+	if o.version != "" {
 		parsed, err := utilversion.ParseSemantic(o.version)
 		if err != nil || parsed.String() != o.version || strings.Contains(o.version, "+") {
-			return fmt.Errorf("--version must be major.minor or a canonical full semantic version without a v prefix or build metadata")
+			return fmt.Errorf("--version must be a complete canonical semantic version without a v prefix or build metadata")
 		}
 	}
 	return nil

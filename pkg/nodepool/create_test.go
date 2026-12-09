@@ -210,9 +210,9 @@ func TestCreateDryRun(t *testing.T) {
 		invalid  bool
 	}{
 		{name: "exact preview without API client", diskSize: "200", version: "5.0.4"},
-		{name: "minor preview without API client", diskSize: "200", version: "5.0"},
+		{name: "minor-only preview is rejected", diskSize: "200", version: "5.0", invalid: true},
 		{name: "inherited preview without API client", diskSize: "200"},
-		{name: "invalid disk size is still rejected", diskSize: "0", version: "5.0", invalid: true},
+		{name: "invalid disk size is still rejected", diskSize: "0", version: "5.0.4", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", filepath.Join(t.TempDir(), "no-credentials.json"))
@@ -251,7 +251,7 @@ func TestCreateDryRun(t *testing.T) {
 }
 
 func TestCreateRejectsInvalidVersionsBeforeRequests(t *testing.T) {
-	for _, version := range []string{"5", "05.0", "5.00", "5.0.", "v5.0.4", "5.0.4+build", " 5.0.4", "5.0.4 "} {
+	for _, version := range []string{"5.0", "5", "05.0", "5.00", "5.0.", "v5.0.4", "5.0.4+build", " 5.0.4", "5.0.4 "} {
 		t.Run(version, func(t *testing.T) {
 			calls := 0
 			err, out, _ := executeNodepoolServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -266,7 +266,7 @@ func TestCreateRejectsInvalidVersionsBeforeRequests(t *testing.T) {
 }
 
 func TestCreateSendsRequestedVersionToPlatform(t *testing.T) {
-	for _, version := range []string{"", "5.0", "5.0.4", "5.1.0-ec.9"} {
+	for _, version := range []string{"", "5.0.4", "5.1.0-ec.9"} {
 		t.Run(version, func(t *testing.T) {
 			posts := 0
 			args := []string{"create", "workers", "--cluster", "my-cluster", "--zone", "us-central1-a", "--subnet", "my-subnet", "-o", "json"}
