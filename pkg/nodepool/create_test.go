@@ -267,42 +267,62 @@ func TestCreateRejectsInvalidVersionsBeforeRequests(t *testing.T) {
 
 func TestCreateSendsRequestedVersionToPlatform(t *testing.T) {
 	for _, version := range []string{"", "5.0.4", "5.1.0-ec.9"} {
-		t.Run(version, func(t *testing.T) {
-			posts := 0
-			args := []string{"create", "workers", "--cluster", "my-cluster", "--zone", "us-central1-a", "--subnet", "my-subnet", "-o", "json"}
-			if version != "" {
-				args = append(args, "--version", version)
-			}
-			err, out, _ := executeNodepoolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.URL.Path != "/apis/gcp.managed.openshift.io/v1/namespaces/my-project/nodepools" {
-					t.Errorf("unexpected request: %s %s; release selection belongs to the platform", r.Method, r.URL.Path)
-					w.WriteHeader(http.StatusInternalServerError)
+		for _, format := range []string{"", "json"} {
+			t.Run(version+"/"+format, func(t *testing.T) {
+				requests := 0
+				args := []string{"create", "workers", "--cluster", "my-cluster", "--zone", "us-central1-a", "--subnet", "my-subnet"}
+				if version != "" {
+					args = append(args, "--version", version)
+				}
+				if format != "" {
+					args = append(args, "--output", format)
+				}
+				err, out, stderr := executeNodepoolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requests++
+					if r.Method != http.MethodPost || r.URL.Path != "/apis/gcp.managed.openshift.io/v1/namespaces/my-project/nodepools" {
+						t.Errorf("unexpected request: %s %s; create must only POST the NodePool", r.Method, r.URL.Path)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					var pool gcpv1.NodePool
+					if err := json.NewDecoder(r.Body).Decode(&pool); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if pool.Spec.Release.Version != version {
+						t.Errorf("posted version = %q, want unchanged request %q", pool.Spec.Release.Version, version)
+					}
+					pool.UID = "server-nodepool-id"
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(pool)
+				}), args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if requests != 1 || stderr != "" {
+					t.Fatalf("requests=%d stderr=%q, want exactly one POST and no warnings", requests, stderr)
+				}
+				if format == "" {
+					for _, want := range []string{"Name:            workers\n", "ID:              server-nodepool-id\n", "Cluster:         my-cluster\n"} {
+						if !strings.Contains(out, want) {
+							t.Errorf("create response missing %q: %s", want, out)
+						}
+					}
+					if strings.Contains(out, "Infra ID:") {
+						t.Errorf("unexpected parent Infra ID: %s", out)
+					}
 					return
 				}
-				posts++
 				var pool gcpv1.NodePool
-				if err := json.NewDecoder(r.Body).Decode(&pool); err != nil {
-					t.Error(err)
-					w.WriteHeader(http.StatusBadRequest)
-					return
+				if err := json.Unmarshal([]byte(out), &pool); err != nil {
+					t.Fatal(err)
 				}
-				if pool.Spec.Release.Version != version {
-					t.Errorf("posted version = %q, want unchanged request %q", pool.Spec.Release.Version, version)
+				if pool.UID != "server-nodepool-id" || pool.Spec.Release.Version != version {
+					t.Fatalf("unexpected create response: %+v", pool)
 				}
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusCreated)
-				_ = json.NewEncoder(w).Encode(pool)
-			}), args...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var pool gcpv1.NodePool
-			if err := json.Unmarshal([]byte(out), &pool); err != nil {
-				t.Fatal(err)
-			}
-			if posts != 1 || pool.Spec.Release.Version != version {
-				t.Fatalf("POSTs=%d response version=%q, want one create with %q", posts, pool.Spec.Release.Version, version)
-			}
-		})
+			})
+		}
 	}
 }

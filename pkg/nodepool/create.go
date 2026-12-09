@@ -111,8 +111,7 @@ func (o *createOptions) run(cmd *cobra.Command, npName string) error {
 		return fmt.Errorf("creating nodepool: %w", err)
 	}
 
-	infraID := fetchParentInfraID(ctx, client, created, o.outputFmt, cmd.ErrOrStderr())
-	return printNodePool(cmd.OutOrStdout(), created, infraID, o.outputFmt)
+	return printNodePool(cmd.OutOrStdout(), created, "", o.outputFmt)
 }
 
 // validate checks the create options against constraints the platform-api-server
