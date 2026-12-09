@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,11 +33,11 @@ func TestCreateOptionsValidate(t *testing.T) {
 		}
 	})
 
-	t.Run("When version is empty it should error", func(t *testing.T) {
+	t.Run("When version is omitted it should inherit from the cluster", func(t *testing.T) {
 		o := valid()
 		o.version = ""
-		if err := o.validate(); err == nil {
-			t.Error("expected error for empty version")
+		if err := o.validate(); err != nil {
+			t.Errorf("omitted version must be accepted: %v", err)
 		}
 	})
 
@@ -205,10 +206,13 @@ func TestCreateDryRun(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		diskSize string
+		version  string
 		invalid  bool
 	}{
-		{name: "request preview without API client", diskSize: "200"},
-		{name: "invalid disk size is still rejected", diskSize: "0", invalid: true},
+		{name: "exact preview without API client", diskSize: "200", version: "5.0.4"},
+		{name: "minor preview without API client", diskSize: "200", version: "5.0"},
+		{name: "inherited preview without API client", diskSize: "200"},
+		{name: "invalid disk size is still rejected", diskSize: "0", version: "5.0", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", filepath.Join(t.TempDir(), "no-credentials.json"))
@@ -216,7 +220,11 @@ func TestCreateDryRun(t *testing.T) {
 			var out bytes.Buffer
 			cmd.SetOut(&out)
 			cmd.SetErr(io.Discard)
-			cmd.SetArgs([]string{"workers", "--dry-run", "--cluster", "my-cluster", "--zone", "us-east1-b", "--subnet", "my-subnet", "--version", "5.0.0", "--replicas", "3", "--instance-type", "n2-standard-8", "--disk-size", tc.diskSize})
+			args := []string{"workers", "--dry-run", "--cluster", "my-cluster", "--zone", "us-east1-b", "--subnet", "my-subnet", "--replicas", "3", "--instance-type", "n2-standard-8", "--disk-size", tc.diskSize}
+			if tc.version != "" {
+				args = append(args, "--version", tc.version)
+			}
+			cmd.SetArgs(args)
 			err := cmd.Execute()
 			if tc.invalid {
 				if err == nil || out.Len() != 0 {
@@ -235,8 +243,65 @@ func TestCreateDryRun(t *testing.T) {
 			if err := json.Unmarshal([]byte(body), &np); err != nil {
 				t.Fatal(err)
 			}
-			if np.Name != "workers" || np.Spec.ClusterID != "my-cluster" || np.Spec.NodeCount == nil || *np.Spec.NodeCount != 3 || np.Spec.Platform.GCP.MachineType != "n2-standard-8" || np.Spec.Platform.GCP.DiskSizeGB != 200 || np.Spec.Platform.GCP.Zone != "us-east1-b" || np.Spec.Platform.GCP.Subnet != "my-subnet" {
+			if np.Spec.Release.Version != tc.version || np.Name != "workers" || np.Spec.ClusterID != "my-cluster" || np.Spec.NodeCount == nil || *np.Spec.NodeCount != 3 || np.Spec.Platform.GCP.MachineType != "n2-standard-8" || np.Spec.Platform.GCP.DiskSizeGB != 200 || np.Spec.Platform.GCP.Zone != "us-east1-b" || np.Spec.Platform.GCP.Subnet != "my-subnet" {
 				t.Fatalf("unexpected node-pool request: %+v", np)
+			}
+		})
+	}
+}
+
+func TestCreateRejectsInvalidVersionsBeforeRequests(t *testing.T) {
+	for _, version := range []string{"5", "05.0", "5.00", "5.0.", "v5.0.4", "5.0.4+build", " 5.0.4", "5.0.4 "} {
+		t.Run(version, func(t *testing.T) {
+			calls := 0
+			err, out, _ := executeNodepoolServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.WriteHeader(http.StatusInternalServerError)
+			}), "create", "workers", "--cluster", "my-cluster", "--zone", "us-central1-a", "--subnet", "my-subnet", "--version", version, "-o", "json")
+			if err == nil || !strings.Contains(err.Error(), "--version") || calls != 0 || out != "" {
+				t.Fatalf("error=%v calls=%d output=%q, want version validation before any request", err, calls, out)
+			}
+		})
+	}
+}
+
+func TestCreateSendsRequestedVersionToPlatform(t *testing.T) {
+	for _, version := range []string{"", "5.0", "5.0.4", "5.1.0-ec.9"} {
+		t.Run(version, func(t *testing.T) {
+			posts := 0
+			args := []string{"create", "workers", "--cluster", "my-cluster", "--zone", "us-central1-a", "--subnet", "my-subnet", "-o", "json"}
+			if version != "" {
+				args = append(args, "--version", version)
+			}
+			err, out, _ := executeNodepoolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/apis/gcp.managed.openshift.io/v1/namespaces/my-project/nodepools" {
+					t.Errorf("unexpected request: %s %s; release selection belongs to the platform", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				posts++
+				var pool gcpv1.NodePool
+				if err := json.NewDecoder(r.Body).Decode(&pool); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if pool.Spec.Release.Version != version {
+					t.Errorf("posted version = %q, want unchanged request %q", pool.Spec.Release.Version, version)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(pool)
+			}), args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pool gcpv1.NodePool
+			if err := json.Unmarshal([]byte(out), &pool); err != nil {
+				t.Fatal(err)
+			}
+			if posts != 1 || pool.Spec.Release.Version != version {
+				t.Fatalf("POSTs=%d response version=%q, want one create with %q", posts, pool.Spec.Release.Version, version)
 			}
 		})
 	}
