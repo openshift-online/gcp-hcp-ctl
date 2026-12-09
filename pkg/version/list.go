@@ -2,6 +2,7 @@ package version
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -66,7 +67,7 @@ func newListCmd() *cobra.Command {
 				}
 			} else {
 				for _, channel := range channels.Items {
-					defaults[channel.Name] = channel.Spec.InstallDefaultVersion
+					defaults[channel.Name] = resolveDefaultVersion(items, channel.Name, channel.Spec.InstallDefaultVersion)
 				}
 			}
 
@@ -98,15 +99,36 @@ func prepareVersionListForOutput(versions *gcpv1.VersionList) *gcpv1.VersionList
 	return versions
 }
 
+// resolveDefaultVersion resolves a major.minor recommendation to the latest
+// stable release in that channel. Exact recommendations are kept as advertised.
+func resolveDefaultVersion(versions []gcpv1.Version, channel, recommendation string) string {
+	resolved := recommendation
+	var latest *utilversion.Version
+	for _, version := range versions {
+		if !slices.Contains(version.Spec.ChannelGroups, channel) {
+			continue
+		}
+		release, err := utilversion.ParseSemantic(version.Name)
+		if err != nil || release.PreRelease() != "" {
+			continue
+		}
+		if recommendation != fmt.Sprintf("%d.%d", release.Major(), release.Minor()) {
+			continue
+		}
+		if latest == nil || latest.LessThan(release) {
+			latest = release
+			resolved = version.Name
+		}
+	}
+	return resolved
+}
+
 func formatChannelGroups(groups []string, version string, defaults map[string]string) string {
 	formatted := make([]string, len(groups))
-	release, parseErr := utilversion.ParseSemantic(version)
 	for i, group := range groups {
 		formatted[i] = group
 		if defaults[group] == version {
 			formatted[i] += " (default)"
-		} else if parseErr == nil && defaults[group] == fmt.Sprintf("%d.%d", release.Major(), release.Minor()) {
-			formatted[i] += " (default stream)"
 		}
 	}
 	return strings.Join(formatted, ", ")
