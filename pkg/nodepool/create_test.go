@@ -3,12 +3,15 @@ package nodepool
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	gcpv1 "github.com/openshift-online/gecko/platform-api/api/public/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestCreateOptionsValidate(t *testing.T) {
@@ -237,6 +240,128 @@ func TestCreateDryRun(t *testing.T) {
 			}
 			if np.Name != "workers" || np.Spec.ClusterID != "my-cluster" || np.Spec.NodeCount == nil || *np.Spec.NodeCount != 3 || np.Spec.Platform.GCP.MachineType != "n2-standard-8" || np.Spec.Platform.GCP.DiskSizeGB != 200 || np.Spec.Platform.GCP.Zone != "us-east1-b" || np.Spec.Platform.GCP.Subnet != "my-subnet" {
 				t.Fatalf("unexpected node-pool request: %+v", np)
+			}
+		})
+	}
+}
+
+func TestCreateResolvesMinorVersion(t *testing.T) {
+	release := func(name, channel string) gcpv1.Version {
+		return gcpv1.Version{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: gcpv1.VersionSpec{ChannelGroups: []string{channel}}}
+	}
+	stable := []gcpv1.Version{release("5.0.3", "stable"), release("5.0.4", "stable"), release("5.0.10", "stable")}
+	for _, tc := range []struct {
+		name, requested, channel, controlPlane, observed, want, wantErr string
+		releases                                                        []gcpv1.Version
+		failPath                                                        string
+		dryRun                                                          bool
+	}{
+		{name: "installing control plane bounds the patch", requested: "5.0", controlPlane: "5.0.4", releases: stable, want: "5.0.4"},
+		{name: "observed version wins during a control plane upgrade", requested: "5.0", controlPlane: "5.0.10", observed: "5.0.3", releases: stable, want: "5.0.3"},
+		{name: "older minor selects numeric newest patch", requested: "5.0", controlPlane: "5.1.0", releases: stable, want: "5.0.10"},
+		{name: "requested channel is respected", requested: "5.0", controlPlane: "5.0.4", releases: []gcpv1.Version{release("5.0.3", "stable"), release("5.0.4", "candidate")}, want: "5.0.3"},
+		{name: "candidate prereleases remain eligible", requested: "5.1", channel: "candidate", controlPlane: "5.1.0-ec.10", releases: []gcpv1.Version{release("5.1.0-ec.9", "candidate"), release("5.1.0-ec.10", "candidate"), release("5.1.0", "candidate")}, want: "5.1.0-ec.10"},
+		{name: "malformed catalog entries are ignored", requested: "5.0", controlPlane: "5.0.4", releases: []gcpv1.Version{release("5.0.invalid", "stable"), release("5.0.4", "stable")}, want: "5.0.4"},
+		{name: "minor dry run resolves without creating", requested: "5.0", controlPlane: "5.0.4", releases: stable, want: "5.0.4", dryRun: true},
+		{name: "exact release remains unchanged", requested: "5.0.3", want: "5.0.3"},
+		{name: "exact prerelease remains unchanged", requested: "5.1.0-ec.9", channel: "candidate", want: "5.1.0-ec.9"},
+		{name: "unresolved control plane waits", requested: "5.0", controlPlane: "5.0", releases: stable, wantErr: "does not yet have a resolved exact version"},
+		{name: "missing control plane version waits", requested: "5.0", releases: stable, wantErr: "does not yet have a resolved exact version"},
+		{name: "no eligible patch is refused", requested: "5.0", controlPlane: "5.0.2", releases: stable, wantErr: "at or below control-plane version"},
+		{name: "wrong channel is refused", requested: "5.0", channel: "candidate", controlPlane: "5.0.4", releases: stable, wantErr: "not available in channel group"},
+		{name: "empty catalog is refused", requested: "5.0", controlPlane: "5.0.4", wantErr: "not supported"},
+		{name: "parent read errors are preserved", requested: "5.0", failPath: "/apis/gcp.managed.openshift.io/v1/namespaces/my-project/clusters/my-cluster", wantErr: "permission denied"},
+		{name: "catalog errors are preserved", requested: "5.0", controlPlane: "5.0.4", failPath: "/apis/gcp.managed.openshift.io/v1/versions", wantErr: "permission denied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			channel := tc.channel
+			if channel == "" {
+				channel = "stable"
+			}
+			posts := 0
+			err, out, stderr := executeNodepoolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == tc.failPath {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","message":"private server details"}`))
+					return
+				}
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/apis/gcp.managed.openshift.io/v1/namespaces/my-project/clusters/my-cluster":
+					if tc.requested == tc.want {
+						t.Error("exact request unnecessarily reads the parent")
+					}
+					cluster := gcpv1.Cluster{TypeMeta: metav1.TypeMeta{APIVersion: gcpv1.GroupVersion.String(), Kind: "Cluster"}, Spec: gcpv1.ClusterSpec{Release: gcpv1.ClusterReleaseSpec{Version: tc.controlPlane}}}
+					if tc.observed != "" {
+						cluster.Status.HostedClusterResult = &gcpv1.HostedClusterResult{Version: tc.observed}
+					}
+					_ = json.NewEncoder(w).Encode(cluster)
+				case r.Method == http.MethodGet && r.URL.Path == "/apis/gcp.managed.openshift.io/v1/versions":
+					_ = json.NewEncoder(w).Encode(gcpv1.VersionList{TypeMeta: metav1.TypeMeta{APIVersion: gcpv1.GroupVersion.String(), Kind: "VersionList"}, Items: tc.releases})
+				case r.Method == http.MethodPost && r.URL.Path == "/apis/gcp.managed.openshift.io/v1/namespaces/my-project/nodepools":
+					posts++
+					var pool gcpv1.NodePool
+					if err := json.NewDecoder(r.Body).Decode(&pool); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					// Reproduce the API's exact-version schema: the old CLI sent
+					// the minor literally and received "invalid request".
+					if len(strings.Split(pool.Spec.Release.Version, ".")) < 3 {
+						w.WriteHeader(http.StatusUnprocessableEntity)
+						_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Invalid"}`))
+						return
+					}
+					if pool.Spec.Release.Version != tc.want || pool.Spec.Release.ChannelGroup != channel {
+						t.Errorf("posted release = %+v, want version %q and channel %q", pool.Spec.Release, tc.want, channel)
+					}
+					_ = json.NewEncoder(w).Encode(pool)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}), "create", "workers", "--cluster", "my-cluster", "--zone", "us-central1-a", "--subnet", "my-subnet", "--version", tc.requested, "--channel-group", channel, "--dry-run="+fmt.Sprint(tc.dryRun), "-o", "json")
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || posts != 0 || out != "" {
+					t.Fatalf("error=%v posts=%d output=%q, want %q before any create", err, posts, out, tc.wantErr)
+				}
+				if strings.Contains(err.Error()+stderr, "private server details") {
+					t.Fatal("raw server error leaked")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPosts := 1
+			if tc.dryRun {
+				wantPosts = 0
+			}
+			if posts != wantPosts {
+				t.Fatalf("POSTs = %d, want %d", posts, wantPosts)
+			}
+			var pool gcpv1.NodePool
+			if err := json.Unmarshal([]byte(out), &pool); err != nil {
+				t.Fatal(err)
+			}
+			if pool.Spec.Release.Version != tc.want {
+				t.Fatalf("output version = %q, want %q", pool.Spec.Release.Version, tc.want)
+			}
+		})
+	}
+}
+
+func TestCreateRejectsInvalidVersionsBeforeRequests(t *testing.T) {
+	for _, version := range []string{"", "5", "05.0", "5.00", "5.0.", "v5.0.4", "5.0.4+build", " 5.0.4", "5.0.4 "} {
+		t.Run(version, func(t *testing.T) {
+			calls := 0
+			err, out, _ := executeNodepoolServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.WriteHeader(http.StatusInternalServerError)
+			}), "create", "workers", "--cluster", "my-cluster", "--zone", "us-central1-a", "--subnet", "my-subnet", "--version", version, "-o", "json")
+			if err == nil || !strings.Contains(err.Error(), "--version") || calls != 0 || out != "" {
+				t.Fatalf("error=%v calls=%d output=%q, want version validation before any request", err, calls, out)
 			}
 		})
 	}

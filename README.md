@@ -148,12 +148,25 @@ target; the **VERSION** column continues to show the observed release.
 
 Create, inspect, list, scale, upgrade, and delete nodepools via the platform API server.
 
+`nodepool create --version 5.0` resolves to the newest published release in that
+minor and channel that is no newer than the control plane. It uses the observed
+control-plane version when available, or its resolved exact installation target
+while the cluster is installing, and sends the selected exact release to the API.
+If the control plane still has an unresolved minor target, retry after its
+version is resolved. Exact patch and prerelease inputs remain supported, and
+`--version` is required. The selected release must still pass the platform's
+availability and IAM checks.
+
+A nodepool creation dry run with major.minor requires Platform API read access
+for resolution; an exact-version dry run remains offline. `nodepool upgrade`
+continues to require an exact release.
+
 ```bash
 # Create a nodepool in a cluster
 osd nodepool create my-nodepool --cluster my-cluster \
-  --zone us-central1-a --subnet my-subnet --version 5.0.0 --replicas 2
+  --zone us-central1-a --subnet my-subnet --version 5.0 --replicas 2
 osd nodepool create workers --cluster my-cluster \
-  --zone us-central1-a --subnet my-subnet --version 5.0.0 \
+  --zone us-central1-a --subnet my-subnet --version 5.0 \
   --replicas 3 --instance-type n2-standard-8 --disk-size 200
 osd nodepool create workers --cluster my-cluster \
   --zone us-central1-a --subnet my-subnet \

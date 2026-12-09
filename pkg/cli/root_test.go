@@ -529,8 +529,8 @@ func TestLoadConfigUpdatesPersistentOutputFlag(t *testing.T) {
 
 func TestNodePoolDryRunThroughRoot(t *testing.T) {
 	for _, tc := range []struct {
-		name, format, config, projectEnv, wantErr string
-		dryRun, omitOutputFlag, omitProjectFlag   bool
+		name, format, config, projectEnv, wantErr, version string
+		dryRun, omitOutputFlag, omitProjectFlag            bool
 	}{
 		{name: "text preview without endpoints", format: "text", dryRun: true},
 		// Any attempted discovery with this environment fails locally, so the
@@ -544,6 +544,7 @@ func TestNodePoolDryRunThroughRoot(t *testing.T) {
 		{name: "missing project is rejected before discovery", format: "json", config: "environment: invalid environment\n", dryRun: true, omitProjectFlag: true, wantErr: "project is required"},
 		{name: "project from config", format: "json", config: "project: config-project\nenvironment: invalid environment\n", dryRun: true, omitProjectFlag: true},
 		{name: "project from environment", format: "json", projectEnv: "env-project", config: "environment: invalid environment\n", dryRun: true, omitProjectFlag: true},
+		{name: "minor preview resolves endpoints", format: "json", version: "5.0", config: "region: us-east1\nenvironment: invalid environment\n", dryRun: true, wantErr: "invalid env"},
 		{name: "normal create still resolves endpoints", format: "text", config: "region: us-east1\nenvironment: invalid environment\n", wantErr: "invalid env"},
 		{name: "parent configuration errors are preserved", format: "json", config: "output: [\n", dryRun: true, wantErr: "parsing config"},
 	} {
@@ -562,7 +563,11 @@ func TestNodePoolDryRunThroughRoot(t *testing.T) {
 			var out, stderr bytes.Buffer
 			root.SetOut(&out)
 			root.SetErr(&stderr)
-			args := []string{"nodepool", "create", "workers", "--config", path, "--cluster", "my-cluster", "--zone", "us-east1-b", "--subnet", "my-subnet", "--version", "5.0.0", "--replicas", "3", "--dry-run=" + fmt.Sprint(tc.dryRun)}
+			version := tc.version
+			if version == "" {
+				version = "5.0.0"
+			}
+			args := []string{"nodepool", "create", "workers", "--config", path, "--cluster", "my-cluster", "--zone", "us-east1-b", "--subnet", "my-subnet", "--version", version, "--replicas", "3", "--dry-run=" + fmt.Sprint(tc.dryRun)}
 			if !tc.omitProjectFlag {
 				args = append(args, "--project", "my-project")
 			}

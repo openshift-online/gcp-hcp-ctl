@@ -42,8 +42,8 @@ func NewNodePoolCmd(effective *config.Config) *cobra.Command {
 					return err
 				}
 			}
-			// A create preview only needs the resolved flags/configuration, not
-			// discovery, credentials, or a Platform API client.
+			// An exact-version create preview is offline. Release-line previews
+			// need a client to read the parent cluster and version catalog.
 			if cmd.Name() == "create" {
 				dryRun, _ := cmd.Flags().GetBool("dry-run")
 				if dryRun {
@@ -52,9 +52,14 @@ func NewNodePoolCmd(effective *config.Config) *cobra.Command {
 					}
 					// Create has a local output flag that shadows the root flag.
 					if !cmd.Flags().Changed("output") {
-						return cmd.Flags().Lookup("output").Value.Set(effective.Output)
+						if err := cmd.Flags().Lookup("output").Value.Set(effective.Output); err != nil {
+							return err
+						}
 					}
-					return nil
+					version, _ := cmd.Flags().GetString("version")
+					if !platformapi.IsMinorVersion(version) {
+						return nil
+					}
 				}
 			}
 			info, err := discovery.NewResolver().Region(cmd.Context(), effective)
