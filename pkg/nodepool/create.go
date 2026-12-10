@@ -145,6 +145,12 @@ func (o *createOptions) validate() error {
 		if err != nil || parsed.String() != o.version || strings.Contains(o.version, "+") {
 			return fmt.Errorf("--version must be a complete canonical semantic version without a v prefix or build metadata")
 		}
+		// Inspect digits as strings because the parser's integer conversion can overflow.
+		for _, identifier := range strings.Split(parsed.PreRelease(), ".") {
+			if len(identifier) > 1 && identifier[0] == '0' && strings.Trim(identifier, "0123456789") == "" {
+				return fmt.Errorf("--version numeric prerelease identifiers must not have leading zeros")
+			}
+		}
 	}
 	return nil
 }
