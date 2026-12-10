@@ -2,11 +2,13 @@ package nodepool
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/openshift-online/gcp-hcp-ctl/pkg/output"
 	gcpv1 "github.com/openshift-online/gecko/platform-api/api/public/v1"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilversion "k8s.io/apimachinery/pkg/util/version"
 )
 
 type createOptions struct {
@@ -31,13 +33,20 @@ func newCreateCmd() *cobra.Command {
 		Short: "Create a nodepool",
 		Long: `Create a nodepool in a cluster via the platform API server.
 
+Omit --version to inherit and pin the cluster's exact resolved version.
+If supplied, --version must be a complete release such as 5.0.4 or
+5.1.0-ec.3. The requested version is preserved; later cluster upgrades do
+not change the pinned nodepool target.
+
 With --dry-run, print the proposed request without connecting to the platform.
-Text output includes a banner and JSON; -o json or -o yaml emits only the resource.
+The requested version is preserved; the platform fills an omitted version
+after creation. Text output includes a banner and JSON; -o json or -o yaml
+emits only the resource.
 
   osd nodepool create my-nodepool --cluster my-cluster \
-    --zone us-central1-a --subnet my-subnet --version 5.0.0 --replicas 2
+    --zone us-central1-a --subnet my-subnet --replicas 2
   osd nodepool create workers --cluster my-cluster \
-    --zone us-central1-a --subnet my-subnet --version 5.0.0 \
+    --zone us-central1-a --subnet my-subnet --version 5.0.4 \
     --replicas 3 --instance-type n2-standard-8 --disk-size 200
   osd nodepool create workers --cluster my-cluster \
     --zone us-central1-a --subnet my-subnet \
@@ -61,7 +70,7 @@ Text output includes a banner and JSON; -o json or -o yaml emits only the resour
 	cmd.Flags().StringVar(&opts.diskType, "disk-type", "pd-balanced", "Boot disk type: pd-standard, pd-ssd, pd-balanced")
 	cmd.Flags().StringVar(&opts.zone, "zone", "", "GCP zone")
 	cmd.Flags().StringVar(&opts.subnet, "subnet", "", "GCP subnet name")
-	cmd.Flags().StringVar(&opts.version, "version", "", "OCP version (e.g. 5.0.0) (required)")
+	cmd.Flags().StringVar(&opts.version, "version", "", "Exact OCP release version, e.g. 5.0.4 (defaults to the cluster version)")
 	cmd.Flags().StringVar(&opts.channelGroup, "channel-group", "stable", "Channel group: stable, fast, candidate, eus")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Preview without creating; honors --output")
 	cmd.Flags().StringVarP(&opts.outputFmt, "output", "o", "text", "Output format: text, json, yaml")
@@ -74,7 +83,7 @@ Text output includes a banner and JSON; -o json or -o yaml emits only the resour
 }
 
 func (o *createOptions) run(cmd *cobra.Command, npName string) error {
-	if err := o.validate(); err != nil {
+	if err := o.validate(cmd.Flags().Changed("version")); err != nil {
 		return err
 	}
 
@@ -102,13 +111,12 @@ func (o *createOptions) run(cmd *cobra.Command, npName string) error {
 		return fmt.Errorf("creating nodepool: %w", err)
 	}
 
-	infraID := fetchParentInfraID(ctx, client, created, o.outputFmt, cmd.ErrOrStderr())
-	return printNodePool(cmd.OutOrStdout(), created, infraID, o.outputFmt)
+	return printNodePool(cmd.OutOrStdout(), created, "", o.outputFmt)
 }
 
 // validate checks the create options against constraints the platform-api-server
 // enforces, surfacing friendly errors before the request is sent.
-func (o *createOptions) validate() error {
+func (o *createOptions) validate(versionProvided bool) error {
 	switch o.diskType {
 	case "pd-standard", "pd-ssd", "pd-balanced":
 	default:
@@ -131,10 +139,18 @@ func (o *createOptions) validate() error {
 	default:
 		return fmt.Errorf("--channel-group must be one of: stable, fast, candidate, eus")
 	}
-	// The platform-api-server requires spec.release.version and channelGroup
-	// (both minLength=1, no server-side defaulting from the parent cluster).
-	if o.version == "" {
-		return fmt.Errorf("--version is required (e.g. --version 5.0.0)")
+	// Gecko inherits the cluster version when version is omitted.
+	if versionProvided {
+		parsed, err := utilversion.ParseSemantic(o.version)
+		if err != nil || parsed.String() != o.version || strings.Contains(o.version, "+") {
+			return fmt.Errorf("--version must be a complete canonical semantic version without a v prefix or build metadata")
+		}
+		// Inspect digits as strings because the parser's integer conversion can overflow.
+		for _, identifier := range strings.Split(parsed.PreRelease(), ".") {
+			if len(identifier) > 1 && identifier[0] == '0' && strings.Trim(identifier, "0123456789") == "" {
+				return fmt.Errorf("--version numeric prerelease identifiers must not have leading zeros")
+			}
+		}
 	}
 	return nil
 }

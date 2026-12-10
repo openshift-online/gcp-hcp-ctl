@@ -529,10 +529,11 @@ func TestLoadConfigUpdatesPersistentOutputFlag(t *testing.T) {
 
 func TestNodePoolDryRunThroughRoot(t *testing.T) {
 	for _, tc := range []struct {
-		name, format, config, projectEnv, wantErr string
-		dryRun, omitOutputFlag, omitProjectFlag   bool
+		name, format, config, projectEnv, wantErr            string
+		dryRun, omitOutputFlag, omitProjectFlag, omitVersion bool
 	}{
 		{name: "text preview without endpoints", format: "text", dryRun: true},
+		{name: "inherited preview is offline", format: "json", omitVersion: true, config: "region: us-east1\nenvironment: invalid environment\n", dryRun: true},
 		// Any attempted discovery with this environment fails locally, so the
 		// test cannot accidentally make a network request.
 		{name: "JSON preview skips discovery", format: "json", config: "region: us-east1\nenvironment: invalid environment\n", dryRun: true},
@@ -562,7 +563,14 @@ func TestNodePoolDryRunThroughRoot(t *testing.T) {
 			var out, stderr bytes.Buffer
 			root.SetOut(&out)
 			root.SetErr(&stderr)
-			args := []string{"nodepool", "create", "workers", "--config", path, "--cluster", "my-cluster", "--zone", "us-east1-b", "--subnet", "my-subnet", "--version", "5.0.0", "--replicas", "3", "--dry-run=" + fmt.Sprint(tc.dryRun)}
+			version := "5.0.0"
+			if tc.omitVersion {
+				version = ""
+			}
+			args := []string{"nodepool", "create", "workers", "--config", path, "--cluster", "my-cluster", "--zone", "us-east1-b", "--subnet", "my-subnet", "--replicas", "3", "--dry-run=" + fmt.Sprint(tc.dryRun)}
+			if !tc.omitVersion {
+				args = append(args, "--version", version)
+			}
 			if !tc.omitProjectFlag {
 				args = append(args, "--project", "my-project")
 			}
@@ -603,7 +611,7 @@ func TestNodePoolDryRunThroughRoot(t *testing.T) {
 			if err := json.Unmarshal(body, &pool); err != nil {
 				t.Fatalf("invalid preview: %v\n%s", err, body)
 			}
-			if pool.Kind != "NodePool" || pool.APIVersion != "gcp.managed.openshift.io/v1" || pool.Name != "workers" || pool.Spec.ClusterID != "my-cluster" || pool.Spec.NodeCount == nil || *pool.Spec.NodeCount != 3 {
+			if pool.Spec.Release.Version != version || pool.Kind != "NodePool" || pool.APIVersion != "gcp.managed.openshift.io/v1" || pool.Name != "workers" || pool.Spec.ClusterID != "my-cluster" || pool.Spec.NodeCount == nil || *pool.Spec.NodeCount != 3 {
 				t.Fatalf("unexpected preview: %+v", pool)
 			}
 		})
