@@ -83,7 +83,7 @@ emits only the resource.
 }
 
 func (o *createOptions) run(cmd *cobra.Command, npName string) error {
-	if err := o.validate(); err != nil {
+	if err := o.validate(cmd.Flags().Changed("version")); err != nil {
 		return err
 	}
 
@@ -116,7 +116,7 @@ func (o *createOptions) run(cmd *cobra.Command, npName string) error {
 
 // validate checks the create options against constraints the platform-api-server
 // enforces, surfacing friendly errors before the request is sent.
-func (o *createOptions) validate() error {
+func (o *createOptions) validate(versionProvided bool) error {
 	switch o.diskType {
 	case "pd-standard", "pd-ssd", "pd-balanced":
 	default:
@@ -140,7 +140,7 @@ func (o *createOptions) validate() error {
 		return fmt.Errorf("--channel-group must be one of: stable, fast, candidate, eus")
 	}
 	// Gecko inherits the cluster version when version is omitted.
-	if o.version != "" {
+	if versionProvided {
 		parsed, err := utilversion.ParseSemantic(o.version)
 		if err != nil || parsed.String() != o.version || strings.Contains(o.version, "+") {
 			return fmt.Errorf("--version must be a complete canonical semantic version without a v prefix or build metadata")

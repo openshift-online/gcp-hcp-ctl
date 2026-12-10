@@ -28,7 +28,7 @@ func TestCreateOptionsValidate(t *testing.T) {
 	}
 
 	t.Run("When all options are valid it should not error", func(t *testing.T) {
-		if err := valid().validate(); err != nil {
+		if err := valid().validate(true); err != nil {
 			t.Errorf("expected no error, got %v", err)
 		}
 	})
@@ -36,7 +36,7 @@ func TestCreateOptionsValidate(t *testing.T) {
 	t.Run("When version is omitted it should inherit from the cluster", func(t *testing.T) {
 		o := valid()
 		o.version = ""
-		if err := o.validate(); err != nil {
+		if err := o.validate(false); err != nil {
 			t.Errorf("omitted version must be accepted: %v", err)
 		}
 	})
@@ -44,7 +44,7 @@ func TestCreateOptionsValidate(t *testing.T) {
 	t.Run("When zone is empty it should error", func(t *testing.T) {
 		o := valid()
 		o.zone = ""
-		if err := o.validate(); err == nil {
+		if err := o.validate(true); err == nil {
 			t.Error("expected error for empty zone")
 		}
 	})
@@ -52,7 +52,7 @@ func TestCreateOptionsValidate(t *testing.T) {
 	t.Run("When subnet is empty it should error", func(t *testing.T) {
 		o := valid()
 		o.subnet = ""
-		if err := o.validate(); err == nil {
+		if err := o.validate(true); err == nil {
 			t.Error("expected error for empty subnet")
 		}
 	})
@@ -60,7 +60,7 @@ func TestCreateOptionsValidate(t *testing.T) {
 	t.Run("When channel group is invalid it should error", func(t *testing.T) {
 		o := valid()
 		o.channelGroup = "nightly"
-		if err := o.validate(); err == nil {
+		if err := o.validate(true); err == nil {
 			t.Error("expected error for invalid channel group")
 		}
 	})
@@ -68,7 +68,7 @@ func TestCreateOptionsValidate(t *testing.T) {
 	t.Run("When channel group is empty it should error", func(t *testing.T) {
 		o := valid()
 		o.channelGroup = ""
-		if err := o.validate(); err == nil {
+		if err := o.validate(true); err == nil {
 			t.Error("expected error for empty channel group")
 		}
 	})
@@ -76,7 +76,7 @@ func TestCreateOptionsValidate(t *testing.T) {
 	t.Run("When disk type is invalid it should error", func(t *testing.T) {
 		o := valid()
 		o.diskType = "pd-extreme"
-		if err := o.validate(); err == nil {
+		if err := o.validate(true); err == nil {
 			t.Error("expected error for invalid disk type")
 		}
 	})
@@ -84,7 +84,7 @@ func TestCreateOptionsValidate(t *testing.T) {
 	t.Run("When replicas is negative it should error", func(t *testing.T) {
 		o := valid()
 		o.replicas = -1
-		if err := o.validate(); err == nil {
+		if err := o.validate(true); err == nil {
 			t.Error("expected error for negative replicas")
 		}
 	})
@@ -204,10 +204,11 @@ func TestFilterNodePoolsByCluster(t *testing.T) {
 
 func TestCreateDryRun(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		diskSize string
-		version  string
-		invalid  bool
+		name       string
+		diskSize   string
+		version    string
+		versionSet bool
+		invalid    bool
 	}{
 		{name: "exact preview without API client", diskSize: "200", version: "5.0.4"},
 		{name: "oversized zero-prefixed numeric prerelease is rejected", diskSize: "200", version: "5.0.4-099999999999999999999999999999", invalid: true},
@@ -216,6 +217,7 @@ func TestCreateDryRun(t *testing.T) {
 		{name: "single zero prerelease is valid", diskSize: "200", version: "5.0.4-0"},
 		{name: "minor-only preview is rejected", diskSize: "200", version: "5.0", invalid: true},
 		{name: "inherited preview without API client", diskSize: "200"},
+		{name: "explicitly empty version is rejected", diskSize: "200", versionSet: true, invalid: true},
 		{name: "invalid disk size is still rejected", diskSize: "0", version: "5.0.4", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,8 +227,8 @@ func TestCreateDryRun(t *testing.T) {
 			cmd.SetOut(&out)
 			cmd.SetErr(io.Discard)
 			args := []string{"workers", "--dry-run", "--cluster", "my-cluster", "--zone", "us-east1-b", "--subnet", "my-subnet", "--replicas", "3", "--instance-type", "n2-standard-8", "--disk-size", tc.diskSize}
-			if tc.version != "" {
-				args = append(args, "--version", tc.version)
+			if tc.versionSet || tc.version != "" {
+				args = append(args, "--version="+tc.version)
 			}
 			cmd.SetArgs(args)
 			err := cmd.Execute()
@@ -256,7 +258,7 @@ func TestCreateDryRun(t *testing.T) {
 
 func TestCreateRejectsInvalidVersionsBeforeRequests(t *testing.T) {
 	for _, version := range []string{
-		"5.0", "5", "05.0", "5.00", "5.0.", "v5.0.4", "5.0.4+build", " 5.0.4", "5.0.4 ",
+		"", "5.0", "5", "05.0", "5.00", "5.0.", "v5.0.4", "5.0.4+build", " 5.0.4", "5.0.4 ",
 		"5.0.4-099999999999999999999999999999", "5.0.4-ec.099999999999999999999999999999",
 	} {
 		t.Run(version, func(t *testing.T) {
