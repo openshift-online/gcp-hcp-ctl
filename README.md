@@ -101,6 +101,10 @@ For customer cluster creation, select a major.minor version such as
 `--version 5.0`. The platform selects and manages the control-plane patch;
 patch-specific versions and prereleases are rejected for production creates.
 `versions list` continues to show exact releases, including patch versions.
+For an advertised major.minor default such as `5.0`, it marks only the latest
+stable patch in that channel as `(default)`, excluding prereleases. An exact
+default is marked only on that release. This label shows the Channel's
+recommendation; cluster creation still requires `--version`.
 `iam create` uses the same version policy: production requires a major.minor
 line such as `--version 5.0`; other environments also accept exact patch and
 prerelease versions. It resolves the newest published release in the selected
