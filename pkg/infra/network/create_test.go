@@ -257,8 +257,10 @@ func TestCreateDryRun(t *testing.T) {
 	for _, tc := range []struct {
 		name, cidr              string
 		existingOutput, invalid bool
+		enablePublicEgress      bool
 	}{
 		{name: "default network preview"},
+		{name: "explicit public egress adds NAT to the preview", enablePublicEgress: true},
 		{name: "custom subnet and existing output", cidr: "10.20.0.0/24", existingOutput: true},
 		{name: "invalid subnet is still rejected", cidr: "invalid", invalid: true},
 	} {
@@ -280,6 +282,9 @@ func TestCreateDryRun(t *testing.T) {
 			args := []string{"preview", "--dry-run", "--output-file", path}
 			if tc.cidr != "" {
 				args = append(args, "--vpc-cidr", tc.cidr)
+			}
+			if tc.enablePublicEgress {
+				args = append(args, "--enable-public-egress")
 			}
 			cmd.SetArgs(args)
 			err := cmd.Execute()
@@ -303,10 +308,17 @@ func TestCreateDryRun(t *testing.T) {
 				if wantCIDR == "" {
 					wantCIDR = DefaultSubnetCIDR
 				}
-				for key, want := range map[string]string{"projectId": "my-project", "region": "us-east1", "network": "preview-network", "subnet": "preview-subnet", "subnetCIDR": wantCIDR, "router": "preview-router", "nat": "preview-nat"} {
+				for key, want := range map[string]string{"projectId": "my-project", "region": "us-east1", "network": "preview-network", "subnet": "preview-subnet", "subnetCIDR": wantCIDR, "router": "preview-router"} {
 					if plan[key] != want {
 						t.Errorf("%s = %q, want %q", key, plan[key], want)
 					}
+				}
+				nat, hasNAT := plan["nat"]
+				if !tc.enablePublicEgress && hasNAT {
+					t.Errorf("default preview must not include NAT, got %q", nat)
+				}
+				if tc.enablePublicEgress && nat != "preview-nat" {
+					t.Errorf("opt-in preview NAT = %q, want %q", nat, "preview-nat")
 				}
 			}
 			data, err := os.ReadFile(path)

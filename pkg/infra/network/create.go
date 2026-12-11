@@ -21,11 +21,12 @@ const DefaultSubnetCIDR = "10.0.0.0/24"
 // part of this command: the control-plane-operator owns and creates it for
 // supported (OpenShift 5.0.0 GA+) payloads.
 type CreateOptions struct {
-	ProjectID  string
-	Region     string
-	InfraID    string
-	VPCCidr    string
-	OutputFile string
+	ProjectID          string
+	Region             string
+	InfraID            string
+	VPCCidr            string
+	OutputFile         string
+	EnablePublicEgress bool
 }
 
 type CreateOutput struct {
@@ -54,7 +55,9 @@ func NewCreateCommand() *cobra.Command {
   - VPC network (custom subnet mode)
   - Subnet with Private Google Access
   - Cloud Router
-  - Cloud NAT
+  - Public Cloud NAT for the worker subnet (only with --enable-public-egress)
+
+Without --enable-public-egress, this command does not create or remove Public NAT.
 
 The worker firewall rule (<infra-id>-internal-cluster) is owned and created by
 the control-plane-operator; this command neither creates nor deletes it. Delete
@@ -87,6 +90,7 @@ All operations are idempotent and safe to run multiple times.`,
 	}
 
 	cmd.Flags().StringVar(&opts.VPCCidr, "vpc-cidr", opts.VPCCidr, "CIDR block for the subnet")
+	cmd.Flags().BoolVar(&opts.EnablePublicEgress, "enable-public-egress", false, "Create Public Cloud NAT for the worker subnet")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview planned infrastructure without creating resources")
 	cmd.Flags().StringVar(&opts.OutputFile, "output-file", "", "Path to output JSON file with resource details (default: stdout)")
 
@@ -136,10 +140,9 @@ func (o *CreateOptions) Run(ctx context.Context, logger logr.Logger) error {
 	return nil
 }
 
-// CreateNetwork provisions the VPC network, subnet, and firewall rule. It
-// does not itself verify that the required Google Cloud services are enabled
-// in the project; the network create command checks this before calling, and
-// programmatic callers must do the same (see gcpservices.CheckEnabled).
+// CreateNetwork provisions the VPC network, subnet, Cloud Router, and optional
+// Public Cloud NAT. Callers must first check that the required Google Cloud
+// services are enabled (see gcpservices.CheckEnabled).
 func (o *CreateOptions) CreateNetwork(ctx context.Context, logger logr.Logger) (*CreateOutput, error) {
 	logger.Info("Creating GCP network infrastructure",
 		"projectID", o.ProjectID, "region", o.Region, "infraID", o.InfraID)
@@ -178,11 +181,13 @@ func (o *CreateOptions) CreateNetwork(ctx context.Context, logger logr.Logger) (
 	}
 	result.RouterName = router.Name
 
-	natName, err := mgr.CreateNAT(ctx, router.Name, subnet.SelfLink)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Cloud NAT: %w", err)
+	if o.EnablePublicEgress {
+		natName, err := mgr.CreateNAT(ctx, router.Name, subnet.SelfLink)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create Cloud NAT: %w", err)
+		}
+		result.NATName = natName
 	}
-	result.NATName = natName
 
 	return result, nil
 }
@@ -226,7 +231,9 @@ func (o *CreateOptions) printDryRun(w io.Writer) error {
 		"subnet":     manager.formatSubnetName(),
 		"subnetCIDR": cidr,
 		"router":     manager.formatRouterName(),
-		"nat":        manager.formatNATName(),
+	}
+	if o.EnablePublicEgress {
+		plan["nat"] = manager.formatNATName()
 	}
 	if _, err := fmt.Fprintln(w, "Dry run — planned network infrastructure (not provisioned):"); err != nil {
 		return err

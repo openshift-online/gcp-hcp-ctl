@@ -532,13 +532,16 @@ error.
 ### Network Infrastructure for Hosted Clusters (`network`)
 
 Create and destroy GCP network infrastructure including VPC networks, subnets,
-Cloud Routers, and Cloud NAT.
+Cloud Routers, and optional Public Cloud NAT.
 
 ```bash
 # Create network infrastructure for a cluster
 osd network create <infra-id>
 osd network create <infra-id> --vpc-cidr 10.1.0.0/24
 osd network create <infra-id> --output-file network-output.json
+
+# Opt in to Public Cloud NAT for the worker subnet
+osd network create <infra-id> --enable-public-egress
 
 # Destroy network infrastructure for a cluster
 osd network destroy <infra-id>
@@ -548,6 +551,32 @@ osd network destroy <infra-id> --yes    # skip confirmation prompt
 All create operations are idempotent (safe to run multiple times). Destroy
 operations delete resources in reverse dependency order and tolerate not-found
 errors gracefully.
+
+#### Worker egress
+
+`network create` does not create Public Cloud NAT by default. It still enables
+Private Google Access on the subnet. `--enable-public-egress` adds Public Cloud
+NAT for that subnet; it does not assign external IPs to workers. Use `--dry-run`
+to see whether NAT is planned.
+
+For a customer-supplied network, use a worker subnet without external IPs,
+Public NAT coverage, or another public egress path. Preserve DNS, VM metadata,
+Private Google Access to GAR and required Google APIs, and private connectivity
+to the hosted control plane and bootstrap endpoint. Verify GAR image routing
+before deploying workers without public egress. These settings do not change
+management-cluster networking.
+
+Worker-origin Telemetry and Insights uploads to public endpoints cannot reach
+them without public egress; Insights may report degradation. Verify OLM catalog,
+bundle, and operand pulls through a reachable private registry before relying on
+those workflows.
+
+Existing networks and NAT gateways are not migrated automatically. Before
+removing egress from an existing installation, verify that the NAT is not shared,
+record its configuration, and test private image pulls. To restore egress on a
+CLI-managed worker subnet, rerun `network create` with the same infra ID,
+project, and region and add `--enable-public-egress`. Restore customer-managed
+egress through the network owner instead.
 
 #### Worker firewall rule ownership
 
