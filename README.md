@@ -367,13 +367,17 @@ the platform:
   endpoint and never join
 - `networkservices.googleapis.com` — ingress components
 - `networkmanagement.googleapis.com` — connectivity checks
+- `servicedirectory.googleapis.com` — owns the `servicedirectory.*`
+  permissions pinned by the catalog contract in the control-plane role;
+  without it IAM install creation blocks on the permission-support check
 
 The corresponding onboarding command is:
 
 ```bash
 gcloud services enable iamcredentials.googleapis.com compute.googleapis.com \
   dns.googleapis.com networkservices.googleapis.com \
-  networkmanagement.googleapis.com --project=$PROJECT_ID
+  networkmanagement.googleapis.com servicedirectory.googleapis.com \
+  --project=$PROJECT_ID
 ```
 
 The check itself needs `serviceusage.googleapis.com` and

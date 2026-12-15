@@ -104,6 +104,7 @@ func TestRequiredServicesPinned(t *testing.T) {
 		"dns.googleapis.com",
 		"networkservices.googleapis.com",
 		"networkmanagement.googleapis.com",
+		"servicedirectory.googleapis.com",
 	}
 	if len(RequiredServices) != len(want) {
 		t.Fatalf("RequiredServices has %d entries, want %d: %v", len(RequiredServices), len(want), RequiredServices)
