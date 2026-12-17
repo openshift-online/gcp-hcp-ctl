@@ -489,7 +489,7 @@ func TestBuildPayloadFromConfigs(t *testing.T) {
 		opts := buildPayloadOptions{
 			clusterName:    "my-cluster",
 			infraID:        "generated-id",
-			region:         "us-central1",
+			region:         "europe-west1",
 			endpointAccess: "PublicAndPrivate",
 			oidcEndpoint:   "https://oidc.test",
 			version:        "5.0.0",
@@ -546,6 +546,42 @@ func TestBuildPayloadFromConfigs(t *testing.T) {
 		_, err := buildPayloadFromConfigs(iamFile, netFile, opts)
 		if err == nil {
 			t.Error("expected error for mismatched project IDs")
+		}
+	})
+
+	t.Run("When network config region differs from configured region it should return error", func(t *testing.T) {
+		dir := t.TempDir()
+		iamFile := writeReceiptFile(t, dir, validIAMReceipt())
+
+		netConfig := map[string]string{
+			"region":      "europe-west1",
+			"networkName": "net-1",
+			"subnetName":  "sub-1",
+		}
+		netFile := filepath.Join(dir, "net.json")
+		netData, _ := json.Marshal(netConfig)
+		if err := os.WriteFile(netFile, netData, 0644); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := buildPayloadFromConfigs(iamFile, netFile, buildPayloadOptions{
+			clusterName: "cl", infraID: "cl", region: "us-east1", oidcEndpoint: "https://oidc.test",
+		})
+		assertErrorMsgContains(t, err, `network config region "europe-west1" does not match configured region "us-east1"`)
+	})
+
+	t.Run("When no region is configured it should use the network config region", func(t *testing.T) {
+		dir := t.TempDir()
+		iamFile := writeReceiptFile(t, dir, validIAMReceipt())
+
+		cluster, err := buildPayloadFromConfigs(iamFile, netFile(t, dir), buildPayloadOptions{
+			clusterName: "cl", infraID: "cl", oidcEndpoint: "https://oidc.test",
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := cluster.Spec.Platform.GCP.Region; got != "us-east1" {
+			t.Errorf("expected region from network config 'us-east1', got %q", got)
 		}
 	})
 

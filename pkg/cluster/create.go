@@ -141,10 +141,10 @@ func (o *createOptions) run(cmd *cobra.Command, clusterName string) error {
 	// parsed below.
 
 	project, _ := cmd.Flags().GetString("project")
+	// The configured region selects the endpoint and OIDC issuer; the network
+	// receipt's region is where the cluster's resources live. buildPayloadFromConfigs
+	// rejects a mismatch, so the raw configured value (possibly empty) is passed.
 	region, _ := cmd.Flags().GetString("region")
-	if region == "" {
-		region = "us-central1"
-	}
 
 	bpo := buildPayloadOptions{
 		clusterName:    clusterName,
@@ -268,7 +268,19 @@ func buildPayloadFromConfigs(iamConfigFile, networkConfigFile string, opts build
 		return nil, fmt.Errorf("network config projectId %q does not match IAM config projectId %q", netConfig.ProjectID, opts.projectID)
 	}
 	if netConfig.Region != "" {
+		// The network receipt's region is where the cluster's resources live;
+		// the configured region selects the endpoint and OIDC issuer. A mismatch
+		// would create the cluster via one region's deployment while its
+		// resources live in another, so it is rejected rather than silently
+		// resolved. Without a configured region (explicit endpoints), the
+		// receipt's region is authoritative.
+		if opts.region != "" && netConfig.Region != opts.region {
+			return nil, fmt.Errorf("network config region %q does not match configured region %q; set --region, OSD_REGION, or region in config to the network's region", netConfig.Region, opts.region)
+		}
 		opts.region = netConfig.Region
+	}
+	if opts.region == "" {
+		opts.region = "us-central1"
 	}
 
 	return assemblePayload(&iamConfig, &netConfig, opts)
