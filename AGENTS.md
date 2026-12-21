@@ -55,7 +55,7 @@ Cluster and nodepool lifecycle requests go through the Platform API; `ops` debug
 
 ## Code Conventions
 
-- Go 1.25+ required
+- Go 1.27.0 or later required
 - Google Cloud API clients use ADC; local user ADC can be set up with `gcloud auth application-default login`
 - Platform API identity tokens use service-account ADC or external-account ADC with service-account impersonation; user ADC or absent ADC selects the active gcloud session, which needs `gcloud auth login` (see `pkg/auth/auth.go`)
 - Configuration priority: CLI flags > environment variables > config file (`~/.osd/config.yaml`); `OSD_*` env vars fall back to legacy `GCPHCPCTL_*` names; config, caches, and companion data default to `~/.osd` without legacy-directory fallback

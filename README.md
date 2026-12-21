@@ -1153,7 +1153,7 @@ matching executable description, when uploading a rebuild of a pre-rename tag.
 
 ### Prerequisites
 
-- Go 1.25+
+- Go 1.27.0 or later
 - Google Cloud API commands (`iam`, `network`, `ops`) use Application Default
   Credentials (ADC). For local user credentials, run
   `gcloud auth application-default login`; supported service-account or
