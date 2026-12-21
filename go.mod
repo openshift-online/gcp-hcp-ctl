@@ -1,6 +1,6 @@
 module github.com/openshift-online/gcp-hcp-ctl
 
-go 1.27.0
+go 1.27.5
 
 require (
 	cloud.google.com/go/privilegedaccessmanager v1.4.0
