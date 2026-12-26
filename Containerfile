@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi9/go-toolset:1.27.5-1798007849 AS builder
+FROM registry.access.redhat.com/hi/go:1.27-fips-builder AS builder
 
 ARG APP_VERSION=dev
 ARG APP_COMMIT=unknown
@@ -16,32 +16,16 @@ COPY pkg/ pkg/
 RUN set -eux; \
     case "$APP_VERSION" in refs/tags/*) APP_VERSION="${APP_VERSION#refs/tags/}";; esac; \
     [ -n "$APP_DATE" ] || APP_DATE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"; \
-    SAFE_VERSION="${APP_VERSION//\//-}"; \
-    SAFE_VERSION="${SAFE_VERSION#v}"; \
     MODULE=github.com/openshift-online/gcp-hcp-ctl; \
-    LDFLAGS="-X ${MODULE}/pkg/cli.version=${APP_VERSION} -X ${MODULE}/pkg/cli.commit=${APP_COMMIT} -X ${MODULE}/pkg/cli.date=${APP_DATE} -X ${MODULE}/pkg/update.ReleaseBuild=true"; \
-    mkdir -p bin releases; \
-    for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
-      os=$(echo "$platform" | cut -d/ -f1); \
-      arch=$(echo "$platform" | cut -d/ -f2); \
-      out="bin/osd_${os}_${arch}"; \
-      CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" -o "$out" ./cmd/osd; \
-      if [ "$os" = windows ]; then \
-        cp "$out" bin/osd.exe; \
-        touch -t 198001010000 bin/osd.exe; \
-        ( cd bin && zip -q -X "../releases/osd_${os}_${arch}.zip" osd.exe ); \
-        rm bin/osd.exe; \
-      else \
-        cp "$out" bin/osd; \
-        tar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C bin osd | gzip -n > "releases/osd_${os}_${arch}.tar.gz"; \
-        rm bin/osd; \
-      fi; \
-    done; \
-    ( cd releases && sha256sum *.tar.gz *.zip > "osd_${SAFE_VERSION}_SHA256SUMS" )
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+      -ldflags "-X ${MODULE}/pkg/cli.version=${APP_VERSION} -X ${MODULE}/pkg/cli.commit=${APP_COMMIT} -X ${MODULE}/pkg/cli.date=${APP_DATE} -X ${MODULE}/pkg/update.ReleaseBuild=true" \
+      -o bin/osd ./cmd/osd
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
+# The container image ships only the Linux binary. The multi-platform release
+# archives are built and published from a release manager's machine by
+# hack/release-build.sh; nothing consumes /releases from this image.
+FROM registry.access.redhat.com/hi/static:latest
 
-ARG APP_VERSION=dev
 ARG APP_COMMIT=unknown
 
 LABEL org.opencontainers.image.title="gcp-hcp-ctl" \
@@ -64,5 +48,7 @@ LABEL org.opencontainers.image.title="gcp-hcp-ctl" \
       io.k8s.display-name="gcp-hcp-ctl" \
       cpe="cpe:/a:redhat:gcp_hcp_ctl:1.0::el9"
 
-COPY --from=builder /opt/app-root/src/releases /releases
+WORKDIR /app
+COPY --from=builder /opt/app-root/src/bin/osd /app/osd
 USER 1001
+ENTRYPOINT ["/app/osd"]
